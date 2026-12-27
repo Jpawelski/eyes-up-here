@@ -143,6 +143,9 @@ async function beat(req, meta) {
     y: Math.round(num(body.y, 0, 1000, 500)),
     on: body.on ? 1 : 0,
     rolls: Math.round(num(body.rolls, 0, 9999, 0)),
+    finds: Math.round(num(body.finds, 0, 9999, 0)),
+    // Latest emoji reaction: [which emoji, a counter that goes up with each one].
+    fx: Array.isArray(body.fx) ? [Math.round(num(body.fx[0], 0, 9, 0)), Math.round(num(body.fx[1], 0, 1e9, 0))] : null,
     host: isHost ? 1 : 0,
     seen: now,
   };
@@ -150,6 +153,20 @@ async function beat(req, meta) {
     live.idx = Math.round(num(body.idx, 0, Math.max(0, meta.photos.length - 1), 0));
     live.rev = meta.photos.length;
     live.hostSeen = now;
+    // The hidden-spot game. The host repeats the spot on every beat; a new number means a new round.
+    if (!body.spot) delete live.spot;
+    else {
+      const n = Math.round(num(body.spot.n, 1, 1e12, 1));
+      if (live.spot?.n !== n) {
+        live.spot = {
+          n, at: now, by: null, idx: live.idx,
+          x: Math.round(num(body.spot.x, 0, 1000, 500)),
+          y: Math.round(num(body.spot.y, 0, 1000, 500)),
+        };
+      }
+    }
+  } else if (live.spot && !live.spot.by && Number(body.found) === live.spot.n) {
+    live.spot.by = { id: body.v, name: live.viewers[body.v].name, ms: now - live.spot.at };
   }
   await store().setJSON(keys.live(meta.id), live);
   return json({
@@ -158,13 +175,17 @@ async function beat(req, meta) {
     idx: live.idx,
     rev: live.rev,
     hostHere: !!live.hostSeen && now - live.hostSeen < LIMITS.staleMs,
+    spot: live.spot ?? null,
     viewers: Object.entries(live.viewers).map(([id, v]) => ({
-      id, name: v.name, color: v.color, mode: v.mode, x: v.x, y: v.y, on: v.on, rolls: v.rolls, host: v.host,
+      id, name: v.name, color: v.color, mode: v.mode, x: v.x, y: v.y, on: v.on, rolls: v.rolls, finds: v.finds ?? 0, fx: v.fx ?? null, host: v.host,
     })),
   });
 }
 
-/** Appends a batch of one viewer's recorded looks: [ms since party creation, photo index, x, y, flag]. */
+/**
+ * Appends a batch of one viewer's recorded looks: [ms since party creation, photo index, x, y, flag].
+ * Flags: 0 look, 1 eye roll, 2 looking away, 3 found the hidden spot, 10 and up an emoji reaction.
+ */
 async function record(req, meta) {
   const body = await readBody(req);
   if (!body || !isSmallId(body.v) || !Array.isArray(body.samples)) return fail(400, "Missing viewer id or samples.");
@@ -176,7 +197,7 @@ async function record(req, meta) {
       Math.round(num(s[1], 0, LIMITS.photos - 1, 0)),
       Math.round(num(s[2], 0, 1000, 500)),
       Math.round(num(s[3], 0, 1000, 500)),
-      Math.round(num(s[4], 0, 3, 0)),
+      Math.round(num(s[4], 0, 19, 0)),
     ]);
   const key = keys.rec(meta.id, body.v);
   const rec = (await store().get(key, { type: "json" })) ?? { samples: [] };

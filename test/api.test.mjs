@@ -64,12 +64,27 @@ assert.notEqual(alex.color, guestBeat.body.viewers.find((v) => v.id === "hosthos
 const fake = await call("POST", `/api/party/${id}/beat`, { body: { v: "guest333", name: "Mallory", idx: 0, hostKey: "wrong" } });
 assert.equal(fake.body.you.host, false);
 
-await call("POST", `/api/party/${id}/rec`, { body: { v: "guest222", name: "Alex", color: 1, mode: "pointer", samples: [[100, 0, 500, 500, 0], [200, 0, 510, 505, 1], "junk"] } });
+// Emoji reactions and the hidden-spot game
+const spotBeat = (extra = {}) => call("POST", `/api/party/${id}/beat`, { body: { v: "hosthost", name: "Joe", idx: 1, hostKey, spot: { x: 250, y: 750, n: 42 }, ...extra } });
+assert.deepEqual((await spotBeat()).body.spot.by, null);
+const notHost = await call("POST", `/api/party/${id}/beat`, { body: { v: "guest333", name: "Mallory", spot: { x: 1, y: 1, n: 99 }, found: 7 } });
+assert.equal(notHost.body.spot.n, 42, "guests cannot move the spot or win a round that isn't running");
+assert.equal(notHost.body.spot.by, null);
+const found = await call("POST", `/api/party/${id}/beat`, { body: { v: "guest222", name: "Alex", found: 42, fx: [3, 5], finds: 1 } });
+assert.equal(found.body.spot.by.name, "Alex");
+assert.deepEqual(found.body.viewers.find((v) => v.id === "guest222").fx, [3, 5]);
+const late = await call("POST", `/api/party/${id}/beat`, { body: { v: "guest333", name: "Mallory", found: 42 } });
+assert.equal(late.body.spot.by.name, "Alex", "first finder keeps the win");
+assert.equal((await spotBeat()).body.spot.by.name, "Alex", "host repeating the spot keeps the winner");
+assert.equal((await call("POST", `/api/party/${id}/beat`, { body: { v: "hosthost", name: "Joe", idx: 1, hostKey } })).body.spot, null);
+
+await call("POST", `/api/party/${id}/rec`, { body: { v: "guest222", name: "Alex", color: 1, mode: "pointer", samples: [[100, 0, 500, 500, 0], [200, 0, 510, 505, 12], "junk"] } });
 const more = await call("POST", `/api/party/${id}/rec`, { body: { v: "guest222", name: "Alex", color: 1, samples: [[300, 1, 1, 2, 0]] } });
 assert.equal(more.body.total, 3);
 const rp = await call("GET", `/api/party/${id}/replay`);
 assert.equal(rp.body.viewers.length, 1);
 assert.equal(rp.body.viewers[0].samples.length, 3);
+assert.equal(rp.body.viewers[0].samples[1][4], 12);
 assert.equal(rp.body.party.photos.length, 2);
 
 const del = await call("DELETE", `/api/party/${id}/photo/${up.body.photo.id}`, { headers: { "x-host-key": hostKey } });

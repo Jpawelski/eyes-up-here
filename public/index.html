@@ -52,6 +52,16 @@
     .eyeball-badge span { padding: 1px 6px; border-radius: 4px; background: rgba(0,0,0,0.75); font-size: 10px; font-weight: 700; color: var(--c, #22d3ee); white-space: nowrap; }
     @keyframes floatUp { 0% { transform: translate(-50%, -50%) scale(0.7); opacity: 1; } 100% { transform: translate(-50%, -180%) scale(1.4); opacity: 0; } }
     .reaction-pop { position: fixed; left: 50%; top: 46%; pointer-events: none; z-index: 9999; font-weight: 800; white-space: nowrap; animation: floatUp 1.3s ease-out forwards; }
+    @keyframes photoPop { 0% { transform: translate(-50%, -50%) scale(0.4); opacity: 0; } 15% { transform: translate(-50%, -70%) scale(1.25); opacity: 1; } 100% { transform: translate(-50%, -260%) scale(1); opacity: 0; } }
+    .photo-pop { position: absolute; pointer-events: none; font-size: 34px; line-height: 1; animation: photoPop 1.5s ease-out forwards; filter: drop-shadow(0 2px 6px rgba(0,0,0,0.6)); z-index: 5; }
+    @keyframes ringPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.55); } 50% { box-shadow: 0 0 0 14px rgba(250, 204, 21, 0); } }
+    .spot-ring { position: absolute; width: 16%; aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 9999px; border: 3px dashed #facc15; pointer-events: none; animation: ringPulse 1.4s ease-in-out infinite; }
+    .spot-ring.found { border-style: solid; background: rgba(250, 204, 21, 0.18); }
+    .photo-box.arming { cursor: crosshair; outline: 2px dashed #facc15; outline-offset: 3px; }
+    @keyframes awardIn { from { opacity: 0; transform: translateY(10px) scale(0.97); } to { opacity: 1; transform: none; } }
+    .award-card { animation: awardIn 0.45s ease-out both; }
+    .react-btn { font-size: 22px; line-height: 1; width: 44px; height: 44px; border-radius: 9999px; background: rgba(39,39,42,0.9); border: 1px solid rgba(255,255,255,0.12); transition: transform 0.1s; }
+    .react-btn:active { transform: scale(1.3); }
     .thumb { flex: none; width: 72px; height: 48px; border-radius: 8px; overflow: hidden; border: 2px solid transparent; background: #000; padding: 0; }
     .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .thumb[aria-pressed="true"] { border-color: #22d3ee; }
@@ -174,7 +184,7 @@
         <div class="rounded-2xl bg-zinc-900/90 border border-white/10 p-3 space-y-1">
           <div class="text-xl" aria-hidden="true">🙄</div>
           <div class="text-xs font-bold">Roll your eyes</div>
-          <div class="text-[11px] text-zinc-400">Stamps "RIDICULOUS!"</div>
+          <div class="text-[11px] text-zinc-400">Stamps "RIDICULOUS!" for all</div>
         </div>
       </div>
       <div class="text-left max-w-xs mx-auto">
@@ -209,7 +219,8 @@
         <button id="btnNextPhoto" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-bold border border-white/10">Next →</button>
       </div>
       <div class="flex items-center gap-2">
-        <button id="btnEyeRoll" class="whitespace-nowrap px-3 py-1.5 rounded-lg bg-pink-500/20 hover:bg-pink-500/30 border border-pink-400/40 text-pink-200 text-xs font-bold">🙄 Ridiculous!</button>
+        <button id="btnHideSpot" class="hidden whitespace-nowrap px-3 py-1.5 rounded-lg bg-yellow-400/15 hover:bg-yellow-400/25 border border-yellow-300/40 text-yellow-200 text-xs font-bold">🎯 Hide a spot</button>
+        <button id="btnEyeRoll" class=""whitespace-nowrap px-3 py-1.5 rounded-lg bg-pink-500/20 hover:bg-pink-500/30 border border-pink-400/40 text-pink-200 text-xs font-bold">🙄 Ridiculous!</button>
         <button id="btnInvite" class="whitespace-nowrap px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-bold border border-white/10">Copy invite</button>
         <button id="btnOpenReplay" class="whitespace-nowrap px-3.5 py-1.5 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-zinc-950 text-xs font-extrabold">Replay and heatmap →</button>
       </div>
@@ -219,9 +230,11 @@
       <div id="galleryBox" class="photo-box shadow-2xl">
         <img id="galleryImage" alt="" draggable="false" />
         <div id="liveOverlay" class="absolute inset-0 pointer-events-none"></div>
+        <div id="spotRing" class="spot-ring hidden"></div>
       </div>
       <div id="gestureBanner" class="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-black/70 border border-white/15 text-xs font-bold text-cyan-300 opacity-0 transition-opacity duration-200 pointer-events-none"></div>
     </div>
+    <div id="reactionBar" class="flex flex-wrap items-center justify-center gap-2" role="group" aria-label="React to this photo"></div>
     <div id="galleryCaption" class="text-sm text-zinc-300 font-medium text-center"></div>
   </main>
 
@@ -264,9 +277,15 @@
           </div>
         </div>
       </div>
-      <div class="glass rounded-2xl p-4 space-y-3 self-start">
-        <h3 class="font-bold text-sm uppercase tracking-wider text-cyan-300">Party awards</h3>
-        <div id="leaderboardList" class="space-y-2.5"></div>
+      <div class="space-y-5 self-start min-w-0">
+        <div class="glass rounded-2xl p-4 space-y-3">
+          <h3 class="font-bold text-sm uppercase tracking-wider text-cyan-300">Party awards</h3>
+          <div id="leaderboardList" class="space-y-2.5"></div>
+        </div>
+        <div id="photoAwardsCard" class="glass rounded-2xl p-4 space-y-3 hidden">
+          <h3 class="font-bold text-sm uppercase tracking-wider text-pink-300">Photo awards</h3>
+          <div id="photoAwardsList" class="space-y-2.5"></div>
+        </div>
       </div>
     </div>
   </main>

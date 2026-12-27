@@ -1,5 +1,5 @@
 import { createTracker } from "./tracker.js";
-import { computeAwards, computeHighlights, buildTimeline } from "./awards.js";
+import { computeAwards, computeHighlights, computePhotoAwards, buildTimeline } from "./awards.js";
 
 const COLORS = ["#22d3ee", "#f472b6", "#a78bfa", "#facc15", "#34d399", "#fb923c", "#60a5fa", "#e879f9"];
 const CAL_POINTS = [
@@ -9,6 +9,8 @@ const CAL_POINTS = [
 ];
 const VIEWS = ["viewStatus", "viewSetup", "viewWelcome", "viewCalibration", "viewGallery", "viewReplay"];
 const MAX_PHOTOS = 30;
+const REACTIONS = ["😂", "🔥", "😱", "❤️", "🤨", "💀"];
+const FLAG_MARKS = { 1: "🙄", 3: "🎯" };
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -33,6 +35,18 @@ const state = {
   me: { x: 500, y: 500, on: 0, active: false },
   pointer: null,
   rolls: 0,
+  finds: 0,
+  fx: null,
+  fxCount: Math.floor(Math.random() * 1e6),
+  knownFx: new Map(),
+  spot: null,        // host only: the spot being hidden right now
+  arming: false,     // host only: waiting for a tap on the photo
+  liveSpot: null,    // what the server says about the current round
+  found: 0,
+  spotDwell: 0,
+  announcedSpot: 0,
+  ringUntil: 0,
+  locked: new Map(),
   viewers: [],
   knownRolls: new Map(),
   badges: new Map(),
@@ -42,7 +56,7 @@ const state = {
   beating: false,
   lastPartyRefresh: 0,
   cal: { index: 0, busy: false },
-  replay: { viewers: [], awards: [], highlights: [], photo: 0, filter: "all", timeline: null, t: 0, playing: false, last: 0, badges: new Map() },
+  replay: { viewers: [], awards: [], photoAwards: [], highlights: [], photo: 0, filter: "all", timeline: null, t: 0, playing: false, last: 0, badges: new Map() },
 };
 saved.set("euh.viewer", state.viewerId);
 
@@ -101,6 +115,7 @@ function showView(id) {
   $("btnRecenter").classList.toggle("hidden", !(inGallery && state.mode === "eyes"));
   $("btnToggleCam").classList.toggle("hidden", !(inGallery && tracker.running));
   $("liveGazeDot").classList.toggle("hidden", !(inGallery && state.mode === "eyes"));
+  $("btnHideSpot").classList.toggle("hidden", !state.isHost);
   if (!inGallery && id !== "viewCalibration") $("webcamBox").classList.add("hidden");
   state.beating = inGallery;
   if (id !== "viewReplay") state.replay.playing = false;
@@ -480,16 +495,123 @@ function changePhoto(delta, quiet = false) {
     return false;
   }
   state.idx = (state.idx + delta + count) % count;
+  setSpot(null);
   renderGallery();
   return true;
 }
 
-function showGesture(text) {
+function showGesture(text, ms = 1200) {
   const banner = $("gestureBanner");
   banner.textContent = text;
   banner.style.opacity = "1";
   clearTimeout(banner._t);
-  banner._t = setTimeout(() => (banner.style.opacity = "0"), 1200);
+  banner._t = setTimeout(() => (banner.style.opacity = "0"), ms);
+}
+
+/** An emoji that floats up from a spot on the photo. */
+function popOnPhoto(text, x, y) {
+  const el = document.createElement("div");
+  el.className = "photo-pop";
+  el.textContent = text;
+  el.style.left = `${clamp(x, 40, 960) / 10}%`;
+  el.style.top = `${clamp(y, 120, 960) / 10}%`;
+  $("liveOverlay").append(el);
+  setTimeout(() => el.remove(), 1500);
+}
+
+function react(index) {
+  state.fx = [index, ++state.fxCount];
+  popOnPhoto(REACTIONS[index], state.me.x, state.me.y);
+  if (state.party) state.pending.push([partyTime(), state.idx, state.me.x, state.me.y, 10 + index]);
+}
+
+REACTIONS.forEach((emoji, index) => {
+  const b = document.createElement("button");
+  b.className = "react-btn";
+  b.textContent = emoji;
+  b.setAttribute("aria-label", `React with ${emoji}`);
+  b.onclick = () => react(index);
+  $("reactionBar").append(b);
+});
+
+// ---------- the hidden-spot game ----------
+
+function setSpot(spot) {
+  state.spot = spot;
+  state.arming = false;
+  $("galleryBox").classList.remove("arming");
+  $("btnHideSpot").textContent = spot ? "Cancel the spot" : "🎯 Hide a spot";
+  drawSpotRing();
+}
+
+$("btnHideSpot").onclick = () => {
+  if (state.spot || state.arming) { setSpot(null); return toast("Spot cancelled."); }
+  state.arming = true;
+  $("galleryBox").classList.add("arming");
+  $("btnHideSpot").textContent = "Cancel";
+  toast("Tap the photo where the secret spot should be.", 4000);
+};
+
+$("galleryBox").addEventListener("click", (e) => {
+  if (!state.arming) return;
+  const rect = $("galleryBox").getBoundingClientRect();
+  setSpot({
+    x: Math.round(clamp((e.clientX - rect.left) / rect.width, 0, 1) * 1000),
+    y: Math.round(clamp((e.clientY - rect.top) / rect.height, 0, 1) * 1000),
+    n: Date.now(),
+  });
+  toast("Hidden. The first friend to look at it wins.", 3500);
+});
+
+function drawSpotRing() {
+  const ring = $("spotRing");
+  const live = state.liveSpot;
+  const won = live?.by && Date.now() < state.ringUntil && live.idx === state.idx;
+  const at = won ? live : state.isHost ? state.spot : null;
+  ring.classList.toggle("hidden", !at);
+  ring.classList.toggle("found", !!won);
+  if (at) { ring.style.left = `${at.x / 10}%`; ring.style.top = `${at.y / 10}%`; }
+}
+
+function applySpot(spot) {
+  state.liveSpot = spot;
+  if (!spot || spot.n !== state.found) state.found = 0;
+  if (spot?.by && state.announcedSpot !== spot.n) {
+    state.announcedSpot = spot.n;
+    state.ringUntil = Date.now() + 5000;
+    const mine = spot.by.id === state.viewerId;
+    pop(`🎯 ${mine ? "You" : spot.by.name} found it in ${(spot.by.ms / 1000).toFixed(1)}s!`, "#fde047");
+    if (mine) {
+      state.finds++;
+      state.pending.push([partyTime(), state.idx, spot.x, spot.y, 3]);
+    }
+    if (state.isHost) setTimeout(() => { if (state.spot?.n === spot.n) setSpot(null); }, 5500);
+    setTimeout(drawSpotRing, 5100);
+  }
+  drawSpotRing();
+}
+
+/** Calls it out when two people stare at the same spot for a moment. */
+function checkLockedEyes(viewers) {
+  const now = Date.now();
+  const live = new Set();
+  for (let a = 0; a < viewers.length; a++) {
+    for (let b = a + 1; b < viewers.length; b++) {
+      const A = viewers[a], B = viewers[b];
+      if (!A.on || !B.on || Math.hypot(A.x - B.x, A.y - B.y) > 60) continue;
+      const key = [A.id, B.id].sort().join(":");
+      live.add(key);
+      const entry = state.locked.get(key) ?? { since: now, told: 0 };
+      state.locked.set(key, entry);
+      if (now - entry.since > 1400 && now - entry.told > 12000) {
+        entry.told = now;
+        const name = (v) => (v.id === state.viewerId ? "you" : v.name);
+        showGesture(`👀 ${name(A)} and ${name(B)} are staring at the same spot`, 2600);
+        popOnPhoto("✨", (A.x + B.x) / 2, (A.y + B.y) / 2);
+      }
+    }
+  }
+  for (const [key, entry] of state.locked) if (!live.has(key)) entry.since = now;
 }
 
 function pop(text, color = "#f9a8d4") {
@@ -545,6 +667,12 @@ function gazeLoop() {
   } else {
     state.me = { ...state.me, on: 0, active: false };
   }
+  const spot = state.liveSpot;
+  const onSpot = !state.isHost && spot && !spot.by && spot.idx === state.idx && state.me.on
+    && Math.hypot(state.me.x - spot.x, state.me.y - spot.y) < 85;
+  if (!onSpot) state.spotDwell = 0;
+  else if (!state.spotDwell) state.spotDwell = Date.now();
+  else if (Date.now() - state.spotDwell > 450) state.found = spot.n;
   placeBadge(state.viewerId, { name: state.name, color: state.color, x: state.me.x, y: state.me.y, on: state.me.on }, true);
   requestAnimationFrame(gazeLoop);
 }
@@ -581,7 +709,10 @@ async function beatLoop() {
         body: {
           v: state.viewerId, name: state.name, mode: state.mode,
           x: state.me.x, y: state.me.y, on: state.me.on,
-          idx: state.idx, rolls: state.rolls,
+          idx: state.idx, rolls: state.rolls, finds: state.finds,
+          fx: state.fx ?? undefined,
+          spot: state.isHost ? state.spot ?? undefined : undefined,
+          found: state.found || undefined,
           hostKey: state.isHost ? state.hostKey : undefined,
         },
       });
@@ -614,15 +745,23 @@ function applyBeat(res) {
     const before = state.knownRolls.get(v.id);
     if (before !== undefined && v.rolls > before) pop(`🙄 ${v.name}: RIDICULOUS!`, COLORS[v.color % COLORS.length]);
     state.knownRolls.set(v.id, v.rolls);
+    const seenFx = state.knownFx.get(v.id);
+    if (v.fx && seenFx !== undefined && v.fx[1] !== seenFx) popOnPhoto(REACTIONS[v.fx[0]] ?? "😂", v.x, v.y);
+    state.knownFx.set(v.id, v.fx ? v.fx[1] : 0);
   }
+  applySpot(res.spot);
+  checkLockedEyes(res.viewers.map((v) => (v.id === state.viewerId ? { ...v, ...state.me } : v)));
   for (const [id, el] of state.badges) {
-    if (!here.has(id)) { el.remove(); state.badges.delete(id); state.knownRolls.delete(id); }
+    if (!here.has(id)) { el.remove(); state.badges.delete(id); state.knownRolls.delete(id); state.knownFx.delete(id); }
   }
   const count = res.viewers.length;
   $("peopleCount").textContent = count === 1 ? "Just you so far" : `${count} people here`;
   const note = $("galleryNote");
   if (!state.isHost) {
-    note.textContent = res.hostHere ? "The host is flipping the photos. Just look." : "The host isn't here right now, so flip through on your own.";
+    const hunting = res.spot && !res.spot.by && res.spot.idx === state.idx;
+    note.textContent = hunting
+      ? "🎯 The host hid a secret spot in this photo. Find it with your eyes!"
+      : res.hostHere ? "The host is flipping the photos. Just look." : "The host isn't here right now, so flip through on your own.";
     note.classList.remove("hidden");
   }
 }
@@ -693,6 +832,7 @@ async function loadReplay() {
     : `${r.viewers.length} ${r.viewers.length === 1 ? "person" : "people"} recorded. Where everyone stared, and what it says about them.`;
   if (empty) return;
   r.awards = computeAwards(r.viewers);
+  r.photoAwards = computePhotoAwards(r.viewers, photos().length);
   r.highlights = computeHighlights(r.viewers, photos().length);
   if (r.filter !== "all" && !r.viewers.some((v) => v.id === r.filter)) r.filter = "all";
   renderAwards();
@@ -705,9 +845,26 @@ async function loadReplay() {
 function renderAwards() {
   const list = $("leaderboardList");
   list.replaceChildren();
-  for (const a of state.replay.awards) {
+  const photoList = $("photoAwardsList");
+  photoList.replaceChildren();
+  $("photoAwardsCard").classList.toggle("hidden", !state.replay.photoAwards.length);
+  state.replay.photoAwards.forEach((a, i) => {
     const card = document.createElement("div");
-    card.className = "rounded-xl bg-zinc-900 border border-white/10 p-3 flex items-start justify-between gap-3";
+    card.className = "award-card rounded-xl bg-zinc-900 border border-white/10 p-3";
+    card.style.animationDelay = `${(state.replay.awards.length + i) * 0.25}s`;
+    const title = document.createElement("div");
+    title.className = "text-sm text-zinc-100 font-semibold";
+    title.textContent = `${a.icon} ${a.title}`;
+    const text = document.createElement("div");
+    text.className = "text-[11px] text-zinc-400 mt-0.5";
+    text.textContent = a.text;
+    card.append(title, text);
+    photoList.append(card);
+  });
+  for (const [i, a] of state.replay.awards.entries()) {
+    const card = document.createElement("div");
+    card.className = "award-card rounded-xl bg-zinc-900 border border-white/10 p-3 flex items-start justify-between gap-3";
+    card.style.animationDelay = `${i * 0.25}s`;
     const text = document.createElement("div");
     text.className = "min-w-0";
     const name = document.createElement("div");
@@ -853,11 +1010,15 @@ function pointAt(points, t) {
   }
   if (at < 0 || t - points[at][0] > 1500) return null;
   const a = points[at], b = points[at + 1];
-  let rolled = false;
-  for (let i = at; i >= 0 && t - points[i][0] < 1200; i--) if (points[i][3] === 1) { rolled = true; break; }
-  if (!b || b[0] - a[0] > 1000) return { x: a[1], y: a[2], off: a[3] === 2, rolled };
+  let mark = "";
+  for (let i = at; i >= 0 && t - points[i][0] < 1200; i--) {
+    const flag = points[i][3];
+    mark = FLAG_MARKS[flag] ?? (flag >= 10 ? REACTIONS[flag - 10] ?? "" : "");
+    if (mark) break;
+  }
+  if (!b || b[0] - a[0] > 1000) return { x: a[1], y: a[2], off: a[3] === 2, mark };
   const k = (t - a[0]) / (b[0] - a[0] || 1);
-  return { x: a[1] + (b[1] - a[1]) * k, y: a[2] + (b[2] - a[2]) * k, off: a[3] === 2, rolled };
+  return { x: a[1] + (b[1] - a[1]) * k, y: a[2] + (b[2] - a[2]) * k, off: a[3] === 2, mark };
 }
 
 function drawReplayFrame() {
@@ -885,7 +1046,7 @@ function drawReplayFrame() {
     el.style.left = `${point.x / 10}%`;
     el.style.top = `${point.y / 10}%`;
     el.classList.toggle("away", point.off);
-    const label = point.rolled ? `🙄 ${viewer.name}` : viewer.name;
+    const label = point.mark ? `${point.mark} ${viewer.name}` : viewer.name;
     if (el.lastChild.textContent !== label) el.lastChild.textContent = label;
   }
   if (document.activeElement !== $("replayScrubber")) {
@@ -932,7 +1093,8 @@ $("btnBackToGallery").onclick = () => {
 $("btnShareResults").onclick = () => {
   const r = state.replay;
   if (!r.awards.length) return toast("No results to share yet.");
-  const lines = r.awards.map((a) => `${a.name}: ${a.award.icon} ${a.award.title}. ${a.award.why}.`);
+  const lines = r.awards.map((a) => `${a.name}: ${a.award.icon} ${a.award.title}. ${a.award.why}.`)
+    .concat(r.photoAwards.map((a) => `${a.icon} ${a.title}: ${a.text}`));
   copyText(`Eyes Up Here results for "${state.party.title}":\n${lines.join("\n")}\n${inviteUrl()}#replay`, "Results copied. Paste them to your friends.");
 };
 $("btnOpenReplay").onclick = openReplay;
