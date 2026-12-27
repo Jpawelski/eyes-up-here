@@ -1,0 +1,9 @@
+{
+  "name": "eyes-up-here",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Eyes Up Here: photo viewing parties with shared eye tracking, replays and heatmaps",
+  "scripts": { "test": "node test/api.test.mjs && node test/awards.test.mjs && node test/tracker.test.mjs" },
+  "dependencies": { "@netlify/blobs": "^11.1.0" }
+}

@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Eyes Up Here</title>
+  <meta name="description" content="Share a photo gallery with friends and see where everyone's eyes really go." />
+  <meta name="robots" content="noindex" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>👀</text></svg>" />
+  <link rel="stylesheet" href="./styles.css" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0; background: #09090b; color: #f4f4f5; overflow-x: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    button, .cal-dot, .eyeball-badge { user-select: none; -webkit-user-select: none; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    :focus-visible { outline: 2px solid #22d3ee; outline-offset: 2px; }
+    .glass {
+      background: rgba(24, 24, 27, 0.78); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    @keyframes pulseDot { 0%, 100% { transform: translate(-50%, -50%) scale(1); } 50% { transform: translate(-50%, -50%) scale(1.16); } }
+    .cal-dot {
+      position: fixed; width: 56px; height: 56px; border-radius: 9999px; transform: translate(-50%, -50%);
+      background: radial-gradient(circle, #ffffff 18%, #22d3ee 42%, rgba(34,211,238,0.22) 72%, transparent 100%);
+      border: 2px solid #22d3ee; cursor: pointer; z-index: 9999; display: flex; align-items: center; justify-content: center;
+      animation: pulseDot 1.4s ease-in-out infinite; padding: 0;
+    }
+    .cal-dot::after { content: ""; width: 10px; height: 10px; border-radius: 9999px; background: #09090b; border: 2px solid #fff; }
+    .cal-dot.capturing { animation: none; transform: translate(-50%, -50%) scale(0.6); transition: transform 0.7s linear; border-color: #facc15; }
+    .gaze-cursor {
+      position: fixed; width: 24px; height: 24px; border-radius: 9999px; border: 2px solid #22d3ee;
+      background: rgba(34, 211, 238, 0.18); transform: translate(-50%, -50%); pointer-events: none; z-index: 90;
+      box-shadow: 0 0 14px rgba(34, 211, 238, 0.8);
+    }
+    .photo-box { position: relative; margin: 0 auto; background: #000; border-radius: 1rem; overflow: hidden; border: 1px solid rgba(255,255,255,0.1); touch-action: none; }
+    .photo-box img { display: block; width: 100%; height: 100%; }
+    .eyeball-badge {
+      position: absolute; transform: translate(-50%, -50%); pointer-events: none; display: flex; flex-direction: column;
+      align-items: center; gap: 2px; transition: left 0.4s linear, top 0.4s linear, opacity 0.3s; will-change: left, top;
+    }
+    .eyeball-badge.is-you { transition: left 0.08s linear, top 0.08s linear, opacity 0.3s; }
+    .eyeball-badge.away { opacity: 0.35; }
+    .eyeball {
+      width: 28px; height: 28px; background: #fff; border-radius: 9999px; border: 2.5px solid var(--c, #22d3ee);
+      display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 14px rgba(0,0,0,0.55);
+    }
+    .pupil { width: 11px; height: 11px; background: #09090b; border-radius: 9999px; }
+    .eyeball-badge span { padding: 1px 6px; border-radius: 4px; background: rgba(0,0,0,0.75); font-size: 10px; font-weight: 700; color: var(--c, #22d3ee); white-space: nowrap; }
+    @keyframes floatUp { 0% { transform: translate(-50%, -50%) scale(0.7); opacity: 1; } 100% { transform: translate(-50%, -180%) scale(1.4); opacity: 0; } }
+    .reaction-pop { position: fixed; left: 50%; top: 46%; pointer-events: none; z-index: 9999; font-weight: 800; white-space: nowrap; animation: floatUp 1.3s ease-out forwards; }
+    .thumb { flex: none; width: 72px; height: 48px; border-radius: 8px; overflow: hidden; border: 2px solid transparent; background: #000; padding: 0; }
+    .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .thumb[aria-pressed="true"] { border-color: #22d3ee; }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <div id="toast" role="status" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[10000] px-4 py-2.5 rounded-full glass text-sm font-medium text-cyan-300 shadow-xl opacity-0 pointer-events-none transition-opacity duration-200 max-w-[92vw] text-center"></div>
+  <div id="liveGazeDot" class="gaze-cursor hidden"></div>
+
+  <!-- Corner camera preview -->
+  <div id="webcamBox" class="fixed bottom-4 left-4 z-40 hidden rounded-xl overflow-hidden border border-white/15 bg-black shadow-2xl w-36">
+    <div class="relative w-36 h-28">
+      <video id="webcamVideo" autoplay playsinline muted class="w-full h-full object-cover scale-x-[-1]"></video>
+      <canvas id="debugCanvas" class="absolute inset-0 w-full h-full scale-x-[-1]"></canvas>
+      <div id="faceBadge" class="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-red-500/80 text-white">NO FACE</div>
+    </div>
+  </div>
+
+  <header id="topBar" class="sticky top-0 z-30 glass border-b border-white/10 px-4 py-3 flex items-center justify-between gap-3">
+    <a href="./" class="flex items-center gap-2.5 text-inherit no-underline">
+      <span class="text-2xl" aria-hidden="true">👀</span>
+      <div>
+        <h1 class="font-extrabold tracking-tight text-base leading-tight">Eyes Up Here</h1>
+        <p id="headerSubtitle" class="text-[11px] text-zinc-400">Photo viewing parties with shared eye tracking</p>
+      </div>
+    </a>
+    <div class="flex items-center gap-2">
+      <span id="peopleCount" class="hidden px-2.5 py-1.5 rounded-lg bg-zinc-800 text-xs font-semibold border border-white/10"></span>
+      <button id="btnRecenter" class="hidden px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold border border-white/10" title="Shortcut: R">Re-center</button>
+      <button id="btnToggleCam" class="hidden px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold border border-white/10">Camera view</button>
+    </div>
+  </header>
+
+  <!-- Loading or a link that doesn't work -->
+  <main id="viewStatus" class="flex-1 flex items-center justify-center p-6">
+    <div class="glass rounded-2xl p-6 max-w-md text-center space-y-4">
+      <p id="statusText" class="text-sm text-zinc-300">Opening the party…</p>
+      <a id="statusHome" href="./" class="hidden inline-block py-2.5 px-4 rounded-xl bg-cyan-400 text-zinc-950 font-bold text-sm">Host your own party</a>
+    </div>
+  </main>
+
+  <!-- VIEW 1: host setup -->
+  <main id="viewSetup" class="hidden flex-1 max-w-4xl w-full mx-auto p-4 sm:p-6 space-y-6">
+    <div class="grid md:grid-cols-2 gap-6">
+      <section class="glass rounded-2xl p-5 space-y-4">
+        <div>
+          <h2 class="text-lg font-bold">1. Host a viewing party</h2>
+          <p class="text-xs text-zinc-400 mt-0.5">Pick photos, send friends the link, and see where everyone's eyes really go.</p>
+        </div>
+        <div class="space-y-3">
+          <div>
+            <label for="partyTitleInput" class="text-xs font-semibold text-zinc-300">Party title</label>
+            <input id="partyTitleInput" type="text" maxlength="60" value="Friday Night Photo Roast" class="mt-1 w-full px-3 py-2 rounded-xl bg-zinc-900 border border-white/10 text-sm focus:outline-none focus:border-cyan-400" />
+          </div>
+          <div>
+            <label for="hostNameInput" class="text-xs font-semibold text-zinc-300">Your name</label>
+            <input id="hostNameInput" type="text" maxlength="20" placeholder="Host" class="mt-1 w-full px-3 py-2 rounded-xl bg-zinc-900 border border-white/10 text-sm focus:outline-none focus:border-cyan-400" />
+          </div>
+        </div>
+        <button id="createInviteBtn" class="w-full py-2.5 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-zinc-950 font-bold text-sm transition">Create party and invite link</button>
+        <p id="createProgress" class="hidden text-xs text-zinc-400"></p>
+
+        <div id="inviteLinkCard" class="hidden rounded-xl bg-zinc-900/90 border border-cyan-400/40 p-3.5 space-y-3">
+          <span class="text-xs font-bold text-cyan-300 uppercase tracking-wider">Invite link ready</span>
+          <div class="flex gap-2">
+            <input id="inviteUrlInput" type="text" readonly aria-label="Invite link" class="flex-1 min-w-0 px-2.5 py-2 rounded-lg bg-black/50 border border-white/10 text-xs text-zinc-200" />
+            <button id="copyInviteBtn" class="px-3 py-2 rounded-lg bg-cyan-400 text-zinc-950 text-xs font-bold">Copy</button>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <button id="smsShareBtn" class="py-2 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-bold">Text friends</button>
+            <button id="nativeShareBtn" class="py-2 px-3 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-semibold border border-white/10">Share…</button>
+          </div>
+          <p class="text-[11px] text-zinc-400">Anyone with this link can join and see these photos. Keep this browser to stay the host.</p>
+        </div>
+      </section>
+
+      <section class="glass rounded-2xl p-5 space-y-4">
+        <div class="flex items-center justify-between gap-3">
+          <div>
+            <h2 class="text-lg font-bold">2. Photos (<span id="photoCount">0</span>)</h2>
+            <p class="text-xs text-zinc-400 mt-0.5">Add your own or keep the sample scenes.</p>
+          </div>
+          <label class="cursor-pointer px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-white/10 text-xs font-bold whitespace-nowrap">
+            + Add photos
+            <input id="photoUploadInput" type="file" accept="image/*" multiple class="hidden" />
+          </label>
+        </div>
+        <div id="photoQueue" class="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-72 overflow-y-auto pr-1"></div>
+        <button id="startHostBtn" class="w-full py-3 rounded-xl bg-gradient-to-r from-cyan-400 to-violet-500 hover:opacity-95 text-zinc-950 font-extrabold text-sm shadow-lg">Start camera and calibrate →</button>
+        <div class="flex flex-wrap gap-x-4 gap-y-1 justify-center">
+          <button id="startHostNoCamBtn" class="text-xs text-zinc-400 underline underline-offset-2">Start without a camera</button>
+          <button id="hostReplayBtn" class="hidden text-xs text-zinc-400 underline underline-offset-2">See this party's replay</button>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- VIEW 2: guest welcome -->
+  <main id="viewWelcome" class="hidden flex-1 max-w-2xl w-full mx-auto p-5 flex flex-col justify-center">
+    <div class="glass rounded-3xl p-6 sm:p-8 text-center space-y-5">
+      <div class="text-4xl" aria-hidden="true">👀✨</div>
+      <div>
+        <p id="welcomePartyBadge" class="inline-block px-3 py-1 rounded-full bg-cyan-400/15 text-cyan-300 text-xs font-bold mb-2"></p>
+        <h2 id="welcomeTitle" class="text-2xl sm:text-3xl font-extrabold tracking-tight">Eyes Up Here</h2>
+        <p class="text-sm text-zinc-300 mt-2 max-w-md mx-auto">Look through the photos together. Everyone sees where everyone else is looking, live.</p>
+      </div>
+      <div class="grid grid-cols-3 gap-3 text-left">
+        <div class="rounded-2xl bg-zinc-900/90 border border-white/10 p-3 space-y-1">
+          <div class="text-xl" aria-hidden="true">👁️</div>
+          <div class="text-xs font-bold">Just look</div>
+          <div class="text-[11px] text-zinc-400">Your eyes move your marker</div>
+        </div>
+        <div class="rounded-2xl bg-zinc-900/90 border border-white/10 p-3 space-y-1">
+          <div class="text-xl" aria-hidden="true">↔️</div>
+          <div class="text-xs font-bold">Turn your head</div>
+          <div class="text-[11px] text-zinc-400">The host flips photos this way</div>
+        </div>
+        <div class="rounded-2xl bg-zinc-900/90 border border-white/10 p-3 space-y-1">
+          <div class="text-xl" aria-hidden="true">🙄</div>
+          <div class="text-xs font-bold">Roll your eyes</div>
+          <div class="text-[11px] text-zinc-400">Stamps "RIDICULOUS!"</div>
+        </div>
+      </div>
+      <div class="text-left max-w-xs mx-auto">
+        <label for="guestNameInput" class="text-xs font-semibold text-zinc-300">Your name</label>
+        <input id="guestNameInput" type="text" maxlength="20" placeholder="What should we call you?" class="mt-1 w-full px-3 py-2 rounded-xl bg-zinc-900 border border-white/10 text-sm focus:outline-none focus:border-cyan-400" />
+      </div>
+      <p class="text-[11px] text-zinc-400">🔒 Your camera video stays in your browser and is never uploaded. Only the spot you're looking at is shared. Calibration takes about 15 seconds.</p>
+      <div class="flex flex-col sm:flex-row gap-2.5 justify-center">
+        <button id="welcomeStartBtn" class="flex-1 py-3 px-5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-zinc-950 font-extrabold text-sm">Join and calibrate eyes →</button>
+        <button id="welcomeNoCamBtn" class="py-3 px-4 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white text-sm font-semibold border border-white/10">Join without camera</button>
+      </div>
+      <button id="welcomeReplayBtn" class="text-xs text-zinc-400 underline underline-offset-2">See the replay and awards</button>
+    </div>
+  </main>
+
+  <!-- VIEW 3: 9-point calibration -->
+  <div id="viewCalibration" class="hidden fixed inset-0 bg-zinc-950 z-[9000]">
+    <div class="fixed top-6 left-1/2 -translate-x-1/2 text-center pointer-events-none z-[9500] w-[90vw] max-w-md">
+      <div class="text-xs font-bold uppercase tracking-widest text-cyan-300" id="calProgress">Dot 1 of 9</div>
+      <div id="calHint" class="text-sm text-zinc-300 mt-1">Keep your head still, stare at the dot, then tap it or press Space</div>
+    </div>
+    <button id="calCancelBtn" class="fixed bottom-6 right-6 z-[9500] px-4 py-2 rounded-xl bg-zinc-800/90 hover:bg-zinc-700 border border-white/10 text-xs font-semibold">Skip calibration</button>
+    <button id="calDot" class="cal-dot hidden" aria-label="Calibration dot"></button>
+  </div>
+
+  <!-- VIEW 4: gallery with live shared gaze -->
+  <main id="viewGallery" class="hidden flex-1 flex flex-col items-center p-3 sm:p-4 gap-3">
+    <div class="w-full max-w-4xl flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <button id="btnPrevPhoto" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-bold border border-white/10">← Prev</button>
+        <span id="photoCounter" class="text-xs font-bold text-zinc-300 px-1 tabular-nums">1 / 1</span>
+        <button id="btnNextPhoto" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-bold border border-white/10">Next →</button>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="btnEyeRoll" class="whitespace-nowrap px-3 py-1.5 rounded-lg bg-pink-500/20 hover:bg-pink-500/30 border border-pink-400/40 text-pink-200 text-xs font-bold">🙄 Ridiculous!</button>
+        <button id="btnInvite" class="whitespace-nowrap px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-bold border border-white/10">Copy invite</button>
+        <button id="btnOpenReplay" class="whitespace-nowrap px-3.5 py-1.5 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-zinc-950 text-xs font-extrabold">Replay and heatmap →</button>
+      </div>
+    </div>
+    <div id="galleryNote" class="hidden w-full max-w-4xl text-xs text-zinc-400 text-center"></div>
+    <div class="w-full max-w-4xl relative">
+      <div id="galleryBox" class="photo-box shadow-2xl">
+        <img id="galleryImage" alt="" draggable="false" />
+        <div id="liveOverlay" class="absolute inset-0 pointer-events-none"></div>
+      </div>
+      <div id="gestureBanner" class="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-black/70 border border-white/15 text-xs font-bold text-cyan-300 opacity-0 transition-opacity duration-200 pointer-events-none"></div>
+    </div>
+    <div id="galleryCaption" class="text-sm text-zinc-300 font-medium text-center"></div>
+  </main>
+
+  <!-- VIEW 5: replay, heatmap and awards -->
+  <main id="viewReplay" class="hidden flex-1 max-w-5xl w-full mx-auto p-4 sm:p-6 space-y-5">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="text-xl font-extrabold">Party replay and heatmap</h2>
+        <p id="replaySubtitle" class="text-xs text-zinc-400">Where everyone stared longest, and what it says about them.</p>
+      </div>
+      <div class="flex gap-2">
+        <button id="btnRefreshReplay" class="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-semibold border border-white/10">Refresh</button>
+        <button id="btnShareResults" class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-extrabold">Copy results</button>
+        <button id="btnBackToGallery" class="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-semibold border border-white/10">← Back to photos</button>
+      </div>
+    </div>
+    <p id="replayEmpty" class="hidden glass rounded-2xl p-5 text-sm text-zinc-300">Nobody has looked at these photos yet. Open the gallery, look around for a bit, then come back.</p>
+    <div id="replayBody" class="grid lg:grid-cols-3 gap-5">
+      <div class="lg:col-span-2 space-y-3 min-w-0">
+        <div id="replayThumbs" class="flex gap-2 overflow-x-auto pb-1"></div>
+        <div id="replayBox" class="photo-box shadow-2xl">
+          <img id="replayImage" alt="" draggable="false" />
+          <canvas id="heatmapCanvas" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
+          <div id="replayOverlay" class="absolute inset-0 pointer-events-none"></div>
+        </div>
+        <p id="replayHighlight" class="text-xs text-zinc-300"></p>
+        <div class="glass rounded-xl p-3 space-y-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="btnReplayPlay" class="px-3 py-1.5 rounded-lg bg-cyan-400 text-zinc-950 text-xs font-extrabold w-16">Play</button>
+            <input id="replayScrubber" type="range" min="0" max="1000" value="0" aria-label="Replay position" class="flex-1 accent-cyan-400" />
+            <select id="replaySpeed" aria-label="Replay speed" class="bg-zinc-900 border border-white/10 rounded-lg px-2 py-1 text-xs font-semibold">
+              <option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option>
+            </select>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div id="viewerFilterPills" class="flex flex-wrap gap-1.5"></div>
+            <label class="flex items-center gap-2 text-zinc-400">Heatmap
+              <input id="heatmapIntensity" type="range" min="0" max="1" step="0.05" value="0.7" class="w-20 accent-pink-400" />
+            </label>
+          </div>
+        </div>
+      </div>
+      <div class="glass rounded-2xl p-4 space-y-3 self-start">
+        <h3 class="font-bold text-sm uppercase tracking-wider text-cyan-300">Party awards</h3>
+        <div id="leaderboardList" class="space-y-2.5"></div>
+      </div>
+    </div>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
