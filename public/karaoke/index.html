@@ -128,6 +128,9 @@ dialog p{color:var(--pale)}
 }
 @media(max-width:899px){.bar,.who{background:#14043Ae0}.side{display:contents}.bar{order:0}.who{order:1}#wheelbox{order:2}.act{order:3}#result{order:3}.log{order:4}}
 @media(prefers-reduced-motion:reduce){#grid{animation-play-state:paused}#wheelbox{transition:none}.sung span::after{animation-duration:.01s;animation-delay:0s}}
+/* room for the badge Netlify floats over the bottom right corner */
+.badge .dock{padding-bottom:calc(68px + env(safe-area-inset-bottom))}.badge #setup{padding-bottom:210px}.badge #stage{padding-bottom:84px}
+@media(min-width:900px){.badge .dock{padding-bottom:16px}.badge #stage{padding-bottom:0}.badge .side{padding-bottom:84px}}
 </style>
 </head>
 <body>
@@ -651,6 +654,7 @@ function pickPockets(p,room,used,clean){
   return out;
 }
 /*END*/
+if(location.hostname.endsWith('.netlify.app'))document.documentElement.classList.add('badge');
 const $=id=>document.getElementById(id);
 const KEY='karaoke-roulette';
 let S={players:[],used:[],log:[],turn:0,clean:false,sound:true,live:false};
