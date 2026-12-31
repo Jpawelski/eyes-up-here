@@ -1,5 +1,7 @@
 [build]
   publish = "public"
+  # Two Netlify projects build this repo. The karaoke one serves only the karaoke page, at its root.
+  command = "bash scripts/pick-site.sh"
 
 [functions]
   directory = "netlify/functions"

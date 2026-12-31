@@ -23,7 +23,7 @@ Camera video never leaves the browser. Only the point each person is looking at 
 
 ## Deploy
 
-Link this repository to a Netlify project. `netlify.toml` sets the publish folder and functions folder; there is no build command.
+Link this repository to a Netlify project. `netlify.toml` sets the publish folder and functions folder; the build command only acts on the karaoke project (see `scripts/pick-site.sh`).
 
 ## Karaoke Roulette
 
