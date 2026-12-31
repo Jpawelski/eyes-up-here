@@ -25,7 +25,7 @@ Camera video never leaves the browser. Only the point each person is looking at 
 
 Link this repository to a Netlify project. `netlify.toml` sets the publish folder and functions folder; the build command only acts on the karaoke project (see `scripts/pick-site.sh`).
 
-## Karaoke Roulette
+## Karaoke Joe Roulette
 
 `public/karaoke/index.html` is a separate, self-contained party game served at `/karaoke/`. It picks songs for each
 singer by Spotify age, ability and vocal range. It uses no API; everything is saved in the player's own browser.
