@@ -28,4 +28,4 @@ Link this repository to a Netlify project. `netlify.toml` sets the publish folde
 ## Karaoke Joe Roulette
 
 `public/karaoke/index.html` is a separate, self-contained party game served at `/karaoke/`. It picks songs for each
-singer by Spotify age, ability and vocal range. It uses no API; everything is saved in the player's own browser.
+singer by Spotify age, ability, vocal range and favorite songs. It uses no API; everything is saved in the player's own browser.
